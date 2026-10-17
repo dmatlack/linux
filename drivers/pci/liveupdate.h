@@ -27,6 +27,7 @@ static inline bool pci_liveupdate_was_incoming(struct pci_dev *dev)
 
 int pci_liveupdate_read_bar_masks(struct pci_dev *dev, unsigned int nr_bars,
 				  u32 *bar_masks, u32 *rom_mask);
+int pci_liveupdate_read_bridge_windows(struct pci_dev *bridge);
 #else
 static inline void pci_liveupdate_setup_device(struct pci_dev *dev)
 {
@@ -74,6 +75,11 @@ static inline bool pci_liveupdate_was_incoming(struct pci_dev *dev)
 static inline int pci_liveupdate_read_bar_masks(struct pci_dev *dev,
 						unsigned int nr_bars,
 						u32 *bar_masks, u32 *rom_mask)
+{
+	return -EINVAL;
+}
+
+static inline int pci_liveupdate_read_bridge_windows(struct pci_dev *bridge)
 {
 	return -EINVAL;
 }
