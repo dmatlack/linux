@@ -561,7 +561,7 @@ static void pci_device_shutdown(struct device *dev)
 	struct pci_driver *drv = pci_dev->driver;
 
 	if (kexec_in_progress)
-		pci_liveupdate_freeze(pci_dev);
+		pci_liveupdate_shutdown(pci_dev);
 	pm_runtime_resume(dev);
 
 	if (drv && drv->shutdown)
