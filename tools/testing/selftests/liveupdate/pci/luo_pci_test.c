@@ -10,6 +10,9 @@
  *   -p <path>        Endpoint to preserve.
  *   -c <path>        Optional. Endpoint to bind to the test driver but not
  *                    preserve.
+ *   -x <reg>[,...]   Optional. Registers that must change across the Live
+ *                    Update on bridges above the control endpoint: "ari" for
+ *                    ARI Forwarding Enable.
  *   -m <bdf>         Optional. Device whose config space is written to mark
  *                    the phases of the test in a QEMU trace of config writes.
  *
@@ -96,6 +99,7 @@ static int nr_before;
 static const char *opt_preserve = "";
 static const char *opt_control = "";
 static const char *opt_marker = "";
+static const char *opt_control_changes = "";
 
 /* strcspn(), which nolibc lacks. */
 static size_t span_until(const char *s, const char *reject)
@@ -108,12 +112,36 @@ static size_t span_until(const char *s, const char *reject)
 	return len;
 }
 
+/* Fail unless -x only lists registers that the test can check. */
+static void validate_control_changes(const char *regs)
+{
+	static const char * const valid[] = { "ari" };
+	const char *p = regs;
+	size_t len;
+	int i;
+
+	for (;;) {
+		len = span_until(p, ",");
+		for (i = 0; i < ARRAY_SIZE(valid); i++) {
+			if (len == strlen(valid[i]) && !strncmp(p, valid[i], len))
+				break;
+		}
+		if (i == ARRAY_SIZE(valid))
+			ksft_exit_fail_msg("Unknown register in -x: %s\n", regs);
+
+		p += len;
+		if (!*p)
+			break;
+		p++;
+	}
+}
+
 static int parse_args(int argc, char *argv[])
 {
 	int stage = 1;
 	int opt;
 
-	while ((opt = getopt(argc, argv, "s:p:c:m:")) != -1) {
+	while ((opt = getopt(argc, argv, "s:p:c:x:m:")) != -1) {
 		switch (opt) {
 		case 's':
 			stage = atoi(optarg);
@@ -123,6 +151,12 @@ static int parse_args(int argc, char *argv[])
 			break;
 		case 'c':
 			opt_control = optarg;
+			break;
+		case 'x':
+			if (opt_control_changes[0])
+				ksft_exit_fail_msg("-x may only be given once\n");
+			validate_control_changes(optarg);
+			opt_control_changes = optarg;
 			break;
 		case 'm':
 			opt_marker = optarg;
@@ -538,6 +572,24 @@ static uint16_t get_status(int fd, const char *bdf)
 
 static int nr_failures;
 
+/* Whether @reg is listed in -x. */
+static bool control_changes(const char *reg)
+{
+	const char *p = opt_control_changes;
+	size_t len;
+
+	while (*p) {
+		len = span_until(p, ",");
+		if (len == strlen(reg) && !strncmp(p, reg, len))
+			return true;
+		p += len;
+		if (*p == ',')
+			p++;
+	}
+
+	return false;
+}
+
 #define check(cond, fmt, ...) do {						\
 	if (!(cond)) {								\
 		ksft_print_msg("FAIL: " fmt "\n", ##__VA_ARGS__);		\
@@ -552,6 +604,7 @@ static int nr_failures;
  */
 static void check_devices(const char *when, const struct pci_snapshot *taken)
 {
+	int nr_control_bridges = 0;
 	struct pci_snapshot now;
 	int i;
 
@@ -578,6 +631,16 @@ static void check_devices(const char *when, const struct pci_snapshot *taken)
 				check(!(now.command & PCI_COMMAND_MASTER),
 				      "%s: Bus Master still enabled on control device",
 				      dev->bdf);
+			if (dev->bridge)
+				nr_control_bridges++;
+			if (dev->bridge && control_changes("ari")) {
+				check(dev->pcie, "%s: No PCIe Device Control 2 register",
+				      dev->bdf);
+				check(!dev->pcie ||
+				      ((now.devctl2 ^ dev->devctl2) & PCI_EXP_DEVCTL2_ARI),
+				      "%s: ARI Forwarding Enable did not change (DEVCTL2 0x%04x)",
+				      dev->bdf, now.devctl2);
+			}
 			continue;
 		}
 
@@ -602,6 +665,10 @@ static void check_devices(const char *when, const struct pci_snapshot *taken)
 			      "%s: ACS controls changed from 0x%04x to 0x%04x",
 			      dev->bdf, dev->acs_ctrl, now.acs_ctrl);
 	}
+
+	check(!opt_control_changes[0] || nr_control_bridges,
+	      "No bridges above the control endpoint to check -x %s on",
+	      opt_control_changes);
 
 	if (nr_failures)
 		ksft_exit_fail_msg("%d check(s) failed %s\n", nr_failures, when);
