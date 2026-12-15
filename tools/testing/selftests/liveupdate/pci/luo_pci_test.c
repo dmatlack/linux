@@ -11,8 +11,8 @@
  *   -c <path>        Optional. Endpoint to bind to the test driver but not
  *                    preserve.
  *   -x <reg>[,...]   Optional. Registers that must change across the Live
- *                    Update on bridges above the control endpoint: "ari" for
- *                    ARI Forwarding Enable.
+ *                    Update on bridges above the control endpoint: "acs" for
+ *                    the ACS controls, "ari" for ARI Forwarding Enable.
  *   -m <bdf>         Optional. Device whose config space is written to mark
  *                    the phases of the test in a QEMU trace of config writes.
  *
@@ -115,7 +115,7 @@ static size_t span_until(const char *s, const char *reject)
 /* Fail unless -x only lists registers that the test can check. */
 static void validate_control_changes(const char *regs)
 {
-	static const char * const valid[] = { "ari" };
+	static const char * const valid[] = { "acs", "ari" };
 	const char *p = regs;
 	size_t len;
 	int i;
@@ -633,6 +633,12 @@ static void check_devices(const char *when, const struct pci_snapshot *taken)
 				      dev->bdf);
 			if (dev->bridge)
 				nr_control_bridges++;
+			if (dev->bridge && control_changes("acs")) {
+				check(dev->acs, "%s: No ACS capability", dev->bdf);
+				check(!dev->acs || now.acs_ctrl != dev->acs_ctrl,
+				      "%s: ACS controls did not change (0x%04x)",
+				      dev->bdf, now.acs_ctrl);
+			}
 			if (dev->bridge && control_changes("ari")) {
 				check(dev->pcie, "%s: No PCIe Device Control 2 register",
 				      dev->bdf);
